@@ -111,7 +111,7 @@ xattr -d com.apple.quarantine /Library/Scripts/check-default-browser 2>/dev/null
 # 2. Create the LaunchAgent script using the compiled binary
 cat << 'EOF' > /Library/Scripts/setdefaultbrowser.sh
 #!/bin/bash
-
+exec >> ~/Library/Logs/escg_defaultbrowser.out.log 2>> ~/Library/Logs/escg_defaultbrowser.err.log
 max_retries=10
 attempt=1
 
