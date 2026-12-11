@@ -117,6 +117,7 @@ attempt=1
 
 while [ "$attempt" -le "$max_retries" ]; do
     browser=$(/Library/Scripts/check-default-browser)
+    echo "$browser"
     if [ "$browser" == "Safari.app" ]; then
         /opt/macadmins/bin/default-browser --identifier com.google.Chrome
     else
