@@ -108,12 +108,8 @@ PAYLOAD
 chmod 755 /Library/Scripts/check-default-browser
 xattr -d com.apple.quarantine /Library/Scripts/check-default-browser 2>/dev/null || true
 
-# 2. Create the LaunchAgent script using the compiled binary
-cat << 'EOF' > /Library/Scripts/setdefaultbrowser.sh
-#!/bin/bash
-exec >> ~/Library/Logs/escg_defaultbrowser.out.log 2>> ~/Library/Logs/escg_defaultbrowser.err.log
-
-python3 - <<'EOF'
+# Drop Dock script
+cat << 'EOF' > /Library/Scripts/browerdock.py
 import os, plistlib, subprocess
 CHROME = "/Applications/Google Chrome.app"
 if not os.path.isdir(CHROME):
@@ -155,6 +151,16 @@ if new_apps != apps:
 else:
     print("Nothing to change.")
 EOF
+
+
+
+# 2. Create the LaunchAgent script using the compiled binary
+cat << 'EOF' > /Library/Scripts/setdefaultbrowser.sh
+#!/bin/bash
+exec >> ~/Library/Logs/escg_defaultbrowser.out.log 2>> ~/Library/Logs/escg_defaultbrowser.err.log
+
+python3 /Library/Scripts/browerdock.py
+
 
 max_retries=10
 attempt=1
