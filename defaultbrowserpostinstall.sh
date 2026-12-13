@@ -167,6 +167,18 @@ mkdir -p ~/Library/Logs
 exec >> ~/Library/Logs/escg_defaultbrowser.out.log 2>> ~/Library/Logs/escg_defaultbrowser.err.log
 echo "=== $(date) ==="
 
+# Wait (up to 60s) for this user's Dock to start, then give it a moment to
+# finish loading its preferences before we read or change them.
+for i in $(seq 1 60); do
+    /usr/bin/pgrep -x -u "$(id -u)" Dock >/dev/null && break
+    sleep 1
+done
+if ! /usr/bin/pgrep -x -u "$(id -u)" Dock >/dev/null; then
+    echo "Dock not running after 60s - skipping this login."
+    exit 0
+fi
+sleep 5
+
 # Pick a real Python. /usr/bin/python3 is only a stub until the Command Line
 # Tools are installed, and calling it pops an "install developer tools" dialog.
 PY=""
