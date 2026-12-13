@@ -239,7 +239,53 @@ EOF
 chown root:wheel /Library/LaunchAgents/escg.defaultbrowser.plist
 chmod 644 /Library/LaunchAgents/escg.defaultbrowser.plist
 
-# 5. Start it now for whoever is logged in (otherwise it waits for next login)
+# 5. Default browser for accounts created from now on (user template).
+#    Needs Full Disk Access (MDM usually has it). If this fails, the
+#    install carries on and the LaunchAgent still handles those users.
+TPL_PREFS="/Library/User Template/Non_localized/Library/Preferences"
+LS_DIR="$TPL_PREFS/com.apple.LaunchServices"
+LS_PLIST="$LS_DIR/com.apple.launchservices.secure.plist"
+if mkdir -p "$LS_DIR" 2>/dev/null && cat > "$LS_PLIST" 2>/dev/null << 'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>LSHandlers</key>
+  <array>
+    <dict>
+      <key>LSHandlerURLScheme</key><string>http</string>
+      <key>LSHandlerRoleAll</key><string>com.google.chrome</string>
+      <key>LSHandlerPreferredVersions</key><dict><key>LSHandlerRoleAll</key><string>-</string></dict>
+    </dict>
+    <dict>
+      <key>LSHandlerURLScheme</key><string>https</string>
+      <key>LSHandlerRoleAll</key><string>com.google.chrome</string>
+      <key>LSHandlerPreferredVersions</key><dict><key>LSHandlerRoleAll</key><string>-</string></dict>
+    </dict>
+    <dict>
+      <key>LSHandlerContentType</key><string>public.html</string>
+      <key>LSHandlerRoleAll</key><string>com.google.chrome</string>
+      <key>LSHandlerPreferredVersions</key><dict><key>LSHandlerRoleAll</key><string>-</string></dict>
+    </dict>
+    <dict>
+      <key>LSHandlerContentType</key><string>public.xhtml</string>
+      <key>LSHandlerRoleAll</key><string>com.google.chrome</string>
+      <key>LSHandlerPreferredVersions</key><dict><key>LSHandlerRoleAll</key><string>-</string></dict>
+    </dict>
+  </array>
+</dict>
+</plist>
+EOF
+then
+    chown -R root:wheel "$LS_DIR"
+    chmod 755 "$LS_DIR"
+    chmod 644 "$LS_PLIST"
+    /usr/bin/plutil -lint "$LS_PLIST" >/dev/null && echo "User template: Chrome set as default browser for new accounts."
+else
+    echo "WARNING: couldn't write to the user template (needs Full Disk Access). New accounts will be handled by the LaunchAgent instead." >&2
+fi
+
+# 6. Start it now for whoever is logged in (otherwise it waits for next login)
 user=$(stat -f %Su /dev/console)
 if [ -n "$user" ] && [ "$user" != "root" ] && [ "$user" != "loginwindow" ]; then
     uid=$(id -u "$user")
