@@ -146,6 +146,8 @@ cat << 'EOF' > /Library/LaunchAgents/escg.defaultbrowser.plist
     <array>
       <string>/Library/Scripts/setdefaultbrowser.sh</string>
     </array>
+    <key>LimitLoadToSessionType</key>
+    <string>Aqua</string>
     <key>RunAtLoad</key>
     <true/>
     <key>KeepAlive</key>
