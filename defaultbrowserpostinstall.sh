@@ -1,5 +1,5 @@
 #!/bin/bash
-# Installs: browser-check binary, Dock swap script, and a per-user LaunchAgent
+# Installs: browser-check binary and a per-user LaunchAgent (uses dockutil)
 # that makes Chrome the default browser and replaces Safari in the Dock.
 # Must run as root. Save with LF (Unix) line endings.
 set -euo pipefail
@@ -111,54 +111,12 @@ PAYLOAD
 chmod 755 /Library/Scripts/check-default-browser
 xattr -d com.apple.quarantine /Library/Scripts/check-default-browser 2>/dev/null || true
 
-# 2. Dock script
-cat << 'EOF' > /Library/Scripts/browserdock.py
-import os, plistlib, subprocess
-CHROME = "/Applications/Google Chrome.app"
-if not os.path.isdir(CHROME):
-    raise SystemExit("Google Chrome isn't in /Applications - nothing changed.")
-
-p = plistlib.loads(subprocess.check_output(["defaults", "export", "com.apple.dock", "-"]))
-if "persistent-apps" not in p:
-    # Brand-new account: the Dock hasn't written its defaults yet. Writing now
-    # would leave the user with a Dock containing only Chrome. Try next login.
-    raise SystemExit("Dock not initialised yet - skipping this login.")
-apps = p["persistent-apps"]
-url = "file:///Applications/Google%20Chrome.app/"
-
-def td(a): return a.get("tile-data", {})
-def is_chrome(a):
-    return (td(a).get("bundle-identifier") == "com.google.Chrome"
-            or td(a).get("file-label") == "Google Chrome"
-            or td(a).get("file-data", {}).get("_CFURLString") == url)
-def is_safari(a):
-    return td(a).get("bundle-identifier") == "com.apple.Safari" or td(a).get("file-label") == "Safari"
-
-chrome_tile = {"tile-type": "file-tile", "tile-data": {
-    "file-label": "Google Chrome", "bundle-identifier": "com.google.Chrome", "file-type": 41,
-    "file-data": {"_CFURLString": url, "_CFURLStringType": 15}}}
-
-has_chrome = any(is_chrome(a) for a in apps)
-new_apps = []
-for a in apps:
-    if is_safari(a):
-        if not has_chrome:
-            new_apps.append(chrome_tile)
-            has_chrome = True
-        continue
-    new_apps.append(a)
-if not has_chrome:
-    new_apps.append(chrome_tile)
-
-if new_apps != apps:
-    p["persistent-apps"] = new_apps
-    subprocess.run(["defaults", "import", "com.apple.dock", "-"], input=plistlib.dumps(p), check=True)
-    subprocess.run(["killall", "Dock"], check=True)
-    print("Dock updated.")
-else:
-    print("Nothing to change.")
-EOF
-chmod 644 /Library/Scripts/browserdock.py
+# 2. Dock changes now use dockutil (https://github.com/kcrawford/dockutil).
+#    Remove the old Python helper if an earlier version installed it.
+rm -f /Library/Scripts/browserdock.py /Library/Scripts/browerdock.py
+if [ ! -x /usr/local/bin/dockutil ]; then
+    echo "WARNING: /usr/local/bin/dockutil not found - deploy dockutil or Dock changes will be skipped." >&2
+fi
 
 # 3. Per-login script
 cat << 'EOF' > /Library/Scripts/setdefaultbrowser.sh
@@ -179,18 +137,22 @@ if ! /usr/bin/pgrep -x -u "$(id -u)" Dock >/dev/null; then
 fi
 sleep 5
 
-# Pick a real Python. /usr/bin/python3 is only a stub until the Command Line
-# Tools are installed, and calling it pops an "install developer tools" dialog.
-PY=""
-for c in /usr/local/bin/managed_python3 \
-         /Library/ManagedFrameworks/Python/Python3.framework/Versions/Current/bin/python3; do
-    [ -x "$c" ] && PY="$c" && break
-done
-if [ -z "$PY" ] && /usr/bin/xcode-select -p >/dev/null 2>&1; then PY=/usr/bin/python3; fi
-if [ -n "$PY" ]; then
-    "$PY" /Library/Scripts/browserdock.py
+# Dock: put Chrome where Safari was (or at the end), and remove Safari.
+DU=/usr/local/bin/dockutil
+CHROME_APP="/Applications/Google Chrome.app"
+if [ ! -x "$DU" ]; then
+    echo "dockutil not installed - skipped Dock change."
+elif [ ! -d "$CHROME_APP" ]; then
+    echo "Google Chrome not installed - skipped Dock change."
+elif ! "$DU" --find "Google Chrome" >/dev/null 2>&1; then
+    # --replacing puts Chrome in Safari's place, or at the end if Safari isn't there
+    "$DU" --add "$CHROME_APP" --replacing "Safari"
 else
-    echo "No usable python3 - skipped Dock change."
+    if "$DU" --find "Safari" >/dev/null 2>&1; then
+        "$DU" --remove "Safari"
+    else
+        echo "Dock already OK."
+    fi
 fi
 
 SETTER=/opt/macadmins/bin/default-browser
