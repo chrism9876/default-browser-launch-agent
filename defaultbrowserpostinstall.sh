@@ -113,47 +113,48 @@ cat << 'EOF' > /Library/Scripts/setdefaultbrowser.sh
 #!/bin/bash
 exec >> ~/Library/Logs/escg_defaultbrowser.out.log 2>> ~/Library/Logs/escg_defaultbrowser.err.log
 
-python3 -c '
-import plistlib, subprocess
+python3 - <<'EOF'
+import os, plistlib, subprocess
+CHROME = "/Applications/Google Chrome.app"
+if not os.path.isdir(CHROME):
+    raise SystemExit("Google Chrome isn't in /Applications - nothing changed.")
 
 p = plistlib.loads(subprocess.check_output(["defaults", "export", "com.apple.dock", "-"]))
 apps = p.get("persistent-apps", [])
+url = "file:///Applications/Google%20Chrome.app/"
 
-chrome_url = "file:///Applications/Google%20Chrome.app/"
-chrome_tile = {
-    "tile-data": {
-        "file-data": {
-            "_CFURLString": chrome_url,
-            "_CFURLStringType": 15
-        }
-    },
-    "tile-type": "file-tile"
-}
+def td(a): return a.get("tile-data", {})
+def is_chrome(a):
+    return (td(a).get("bundle-identifier") == "com.google.Chrome"
+            or td(a).get("file-label") == "Google Chrome"
+            or td(a).get("file-data", {}).get("_CFURLString") == url)
+def is_safari(a):
+    return td(a).get("bundle-identifier") == "com.apple.Safari" or td(a).get("file-label") == "Safari"
 
-has_chrome = any(
-    app.get("tile-data", {}).get("file-label") == "Google Chrome"
-    or app.get("tile-data", {}).get("file-data", {}).get("_CFURLString") == chrome_url
-    for app in apps
-)
+chrome_tile = {"tile-type": "file-tile", "tile-data": {
+    "file-label": "Google Chrome", "bundle-identifier": "com.google.Chrome", "file-type": 41,
+    "file-data": {"_CFURLString": url, "_CFURLStringType": 15}}}
 
+has_chrome = any(is_chrome(a) for a in apps)
 new_apps = []
-replaced = False
-for app in apps:
-    if app.get("tile-data", {}).get("file-label") == "Safari":
-        if not has_chrome:
+for a in apps:
+    if is_safari(a):
+        if not has_chrome:              # first Safari becomes Chrome
             new_apps.append(chrome_tile)
-            replaced = True
-    else:
-        new_apps.append(app)
-
-if not has_chrome and not replaced:
+            has_chrome = True
+        continue                        # any other Safari icons are removed
+    new_apps.append(a)
+if not has_chrome:
     new_apps.append(chrome_tile)
 
 if new_apps != apps:
     p["persistent-apps"] = new_apps
     subprocess.run(["defaults", "import", "com.apple.dock", "-"], input=plistlib.dumps(p), check=True)
     subprocess.run(["killall", "Dock"], check=True)
-'
+    print("Dock updated.")
+else:
+    print("Nothing to change.")
+EOF
 
 max_retries=10
 attempt=1
