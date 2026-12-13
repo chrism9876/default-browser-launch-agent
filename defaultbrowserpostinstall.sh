@@ -112,6 +112,49 @@ xattr -d com.apple.quarantine /Library/Scripts/check-default-browser 2>/dev/null
 cat << 'EOF' > /Library/Scripts/setdefaultbrowser.sh
 #!/bin/bash
 exec >> ~/Library/Logs/escg_defaultbrowser.out.log 2>> ~/Library/Logs/escg_defaultbrowser.err.log
+
+python3 -c '
+import plistlib, subprocess
+
+p = plistlib.loads(subprocess.check_output(["defaults", "export", "com.apple.dock", "-"]))
+apps = p.get("persistent-apps", [])
+
+chrome_url = "file:///Applications/Google%20Chrome.app/"
+chrome_tile = {
+    "tile-data": {
+        "file-data": {
+            "_CFURLString": chrome_url,
+            "_CFURLStringType": 15
+        }
+    },
+    "tile-type": "file-tile"
+}
+
+has_chrome = any(
+    app.get("tile-data", {}).get("file-label") == "Google Chrome"
+    or app.get("tile-data", {}).get("file-data", {}).get("_CFURLString") == chrome_url
+    for app in apps
+)
+
+new_apps = []
+replaced = False
+for app in apps:
+    if app.get("tile-data", {}).get("file-label") == "Safari":
+        if not has_chrome:
+            new_apps.append(chrome_tile)
+            replaced = True
+    else:
+        new_apps.append(app)
+
+if not has_chrome and not replaced:
+    new_apps.append(chrome_tile)
+
+if new_apps != apps:
+    p["persistent-apps"] = new_apps
+    subprocess.run(["defaults", "import", "com.apple.dock", "-"], input=plistlib.dumps(p), check=True)
+    subprocess.run(["killall", "Dock"], check=True)
+'
+
 max_retries=10
 attempt=1
 
