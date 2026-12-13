@@ -125,6 +125,21 @@ mkdir -p ~/Library/Logs
 exec >> ~/Library/Logs/escg_defaultbrowser.out.log 2>> ~/Library/Logs/escg_defaultbrowser.err.log
 echo "=== $(date) ==="
 
+# On a new account (or during automated enrolment) macOS runs Setup Assistant
+# first. Wait for it to finish (up to 30 min) so changes aren't made under it.
+SA_PATTERN="Setup Assistant.app/Contents/MacOS/Setup Assistant"
+waited=0
+while /usr/bin/pgrep -f "$SA_PATTERN" >/dev/null; do
+    [ "$waited" -eq 0 ] && echo "Waiting for Setup Assistant to finish..."
+    if [ "$waited" -ge 1800 ]; then
+        echo "Setup Assistant still running after 30 min - skipping this login."
+        exit 0
+    fi
+    sleep 5
+    waited=$((waited + 5))
+done
+[ "$waited" -gt 0 ] && echo "Setup Assistant finished after ${waited}s."
+
 # Wait (up to 60s) for this user's Dock to start, then give it a moment to
 # finish loading its preferences before we read or change them.
 for i in $(seq 1 60); do
