@@ -1,8 +1,12 @@
 #!/bin/bash
+# Installs: browser-check binary, Dock swap script, and a per-user LaunchAgent
+# that makes Chrome the default browser and replaces Safari in the Dock.
+# Must run as root. Save with LF (Unix) line endings.
+set -euo pipefail
 
 mkdir -p /Library/Scripts
 
-# 1. Install your compiled default-browser checker binary
+# 1. Default-browser checker (prints the .app name that opens https:// links)
 base64 --decode << 'PAYLOAD' | gunzip > /Library/Scripts/check-default-browser
 H4sICL64G2sAA2RlZmF1bHQtYnJvd3NlcgDtnQ90G8Wdx2clOZYTO3b+kDoFEiUkPUMhdhISkrR5
 kazEyOB/tZxgaGG9ltbyJpJW1a6SiL9qSXi4Jn0xpH3cu4NSevcgvnKXUu6ao20whCYutJBQmv6j
@@ -104,19 +108,22 @@ f6Dv8keK5b/84e87F07//M4dPz798NIHHvrmVVcvvenhD1uu/1fn9x79ecf3bz1X/8Xyu274Y/WD
 27vLT/7tL+73XHZMXv6uV/pDw6+ue16ZU7Zt45XHP+76yw/86icDjw090Xfwb9qf3bHk8i/8Rvjq
 P82u3XPFypmvSLe/+LB+8f4X61ql75hRAQA=
 PAYLOAD
-
 chmod 755 /Library/Scripts/check-default-browser
 xattr -d com.apple.quarantine /Library/Scripts/check-default-browser 2>/dev/null || true
 
-# Drop Dock script
-cat << 'EOF' > /Library/Scripts/browerdock.py
+# 2. Dock script
+cat << 'EOF' > /Library/Scripts/browserdock.py
 import os, plistlib, subprocess
 CHROME = "/Applications/Google Chrome.app"
 if not os.path.isdir(CHROME):
     raise SystemExit("Google Chrome isn't in /Applications - nothing changed.")
 
 p = plistlib.loads(subprocess.check_output(["defaults", "export", "com.apple.dock", "-"]))
-apps = p.get("persistent-apps", [])
+if "persistent-apps" not in p:
+    # Brand-new account: the Dock hasn't written its defaults yet. Writing now
+    # would leave the user with a Dock containing only Chrome. Try next login.
+    raise SystemExit("Dock not initialised yet - skipping this login.")
+apps = p["persistent-apps"]
 url = "file:///Applications/Google%20Chrome.app/"
 
 def td(a): return a.get("tile-data", {})
@@ -135,10 +142,10 @@ has_chrome = any(is_chrome(a) for a in apps)
 new_apps = []
 for a in apps:
     if is_safari(a):
-        if not has_chrome:              # first Safari becomes Chrome
+        if not has_chrome:
             new_apps.append(chrome_tile)
             has_chrome = True
-        continue                        # any other Safari icons are removed
+        continue
     new_apps.append(a)
 if not has_chrome:
     new_apps.append(chrome_tile)
@@ -151,40 +158,52 @@ if new_apps != apps:
 else:
     print("Nothing to change.")
 EOF
+chmod 644 /Library/Scripts/browserdock.py
 
-
-
-# 2. Create the LaunchAgent script using the compiled binary
+# 3. Per-login script
 cat << 'EOF' > /Library/Scripts/setdefaultbrowser.sh
 #!/bin/bash
+mkdir -p ~/Library/Logs
 exec >> ~/Library/Logs/escg_defaultbrowser.out.log 2>> ~/Library/Logs/escg_defaultbrowser.err.log
+echo "=== $(date) ==="
 
-python3 /Library/Scripts/browerdock.py
-
-
-max_retries=10
-attempt=1
-
-while [ "$attempt" -le "$max_retries" ]; do
-    browser=$(/Library/Scripts/check-default-browser)
-    echo "$browser"
-    if [ "$browser" == "Safari.app" ]; then
-        /opt/macadmins/bin/default-browser --identifier com.google.Chrome
-    else
-        break
-    fi
-
-    if [ "$attempt" -lt "$max_retries" ]; then
-        sleep 10
-    fi
-    attempt=$((attempt + 1))
+# Pick a real Python. /usr/bin/python3 is only a stub until the Command Line
+# Tools are installed, and calling it pops an "install developer tools" dialog.
+PY=""
+for c in /usr/local/bin/managed_python3 \
+         /Library/ManagedFrameworks/Python/Python3.framework/Versions/Current/bin/python3; do
+    [ -x "$c" ] && PY="$c" && break
 done
+if [ -z "$PY" ] && /usr/bin/xcode-select -p >/dev/null 2>&1; then PY=/usr/bin/python3; fi
+if [ -n "$PY" ]; then
+    "$PY" /Library/Scripts/browserdock.py
+else
+    echo "No usable python3 - skipped Dock change."
+fi
+
+SETTER=/opt/macadmins/bin/default-browser
+browser=$(/Library/Scripts/check-default-browser)
+echo "Current default: $browser"
+if [ "$browser" = "Safari.app" ]; then
+    if [ ! -x "$SETTER" ]; then
+        echo "$SETTER not installed - can't change default browser."
+        exit 0
+    fi
+    # Ask once; macOS shows a confirmation dialog. Then wait for the answer
+    # instead of re-triggering the dialog every 10 seconds.
+    "$SETTER" --identifier com.google.Chrome
+    for i in $(seq 1 12); do
+        sleep 10
+        browser=$(/Library/Scripts/check-default-browser)
+        [ "$browser" != "Safari.app" ] && break
+    done
+    echo "Default after prompt: $browser"
+fi
 exit 0
 EOF
-
 chmod 755 /Library/Scripts/setdefaultbrowser.sh
 
-# 3. Create the LaunchAgent plist
+# 4. LaunchAgent
 cat << 'EOF' > /Library/LaunchAgents/escg.defaultbrowser.plist
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -205,5 +224,14 @@ cat << 'EOF' > /Library/LaunchAgents/escg.defaultbrowser.plist
   </dict>
 </plist>
 EOF
-
+chown root:wheel /Library/LaunchAgents/escg.defaultbrowser.plist
 chmod 644 /Library/LaunchAgents/escg.defaultbrowser.plist
+
+# 5. Start it now for whoever is logged in (otherwise it waits for next login)
+user=$(stat -f %Su /dev/console)
+if [ -n "$user" ] && [ "$user" != "root" ] && [ "$user" != "loginwindow" ]; then
+    uid=$(id -u "$user")
+    launchctl bootout "gui/$uid/escg.defaultbrowser" 2>/dev/null || true
+    launchctl bootstrap "gui/$uid" /Library/LaunchAgents/escg.defaultbrowser.plist || true
+fi
+exit 0
